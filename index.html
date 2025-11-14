@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Paddy Yield Prediction App</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for better aesthetics */
+        body { font-family: 'Inter', sans-serif; background-color: #f7f9fb; }
+        .card { box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.05); }
+        input, select { transition: all 0.2s ease-in-out; }
+        input:focus, select:focus { border-color: #38a169; box-shadow: 0 0 0 3px rgba(56, 161, 105, 0.5); }
+    </style>
+    <!-- Load Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Set Firebase Log Level
+        setLogLevel('debug');
+
+        // Global variables for Firebase (as per Canvas environment requirements)
+        window.app = null;
+        window.db = null;
+        window.auth = null;
+        window.userId = null;
+        window.isAuthReady = false;
+
+        // Configuration and Initialization
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        let firebaseConfig = null;
+        try {
+            firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        } catch (e) {
+            console.error("Firebase config parsing failed:", e);
+        }
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        if (firebaseConfig && Object.keys(firebaseConfig).length > 0) {
+            window.app = initializeApp(firebaseConfig);
+            window.db = getFirestore(window.app);
+            window.auth = getAuth(window.app);
+        } else {
+            console.warn("Firebase config is missing. Application will run without data persistence.");
+        }
+
+        async function authenticateAndSetup() {
+            if (!window.auth) {
+                window.isAuthReady = true;
+                return; // Skip if auth isn't initialized
+            }
+
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(window.auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(window.auth);
+                }
+            } catch (error) {
+                console.error("Firebase authentication failed:", error);
+            }
+
+            onAuthStateChanged(window.auth, (user) => {
+                window.userId = user ? user.uid : crypto.randomUUID();
+                window.isAuthReady = true;
+                console.log("Authentication ready. User ID:", window.userId);
+
+                // Initialize the main application logic after auth is ready
+                if (typeof window.initPredictionApp === 'function') {
+                    window.initPredictionApp();
+                }
+
+                // Display User ID (Mandatory for multi-user apps)
+                const userIdDisplay = document.getElementById('user-id-display');
+                if (userIdDisplay) {
+                    userIdDisplay.textContent = `User ID: ${window.userId}`;
+                }
+            });
+        }
+
+        if (window.auth) {
+            authenticateAndSetup();
+        } else if (typeof window.initPredictionApp === 'function') {
+             // If auth is skipped, initialize the dashboard directly
+            window.initPredictionApp();
+        }
+    </script>
+</head>
+<body class="p-4 md:p-8 min-h-screen flex items-center justify-center">
+
+    <div id="app-container" class="w-full max-w-lg mx-auto space-y-8">
+        
+        <header class="text-center">
+            <h1 class="text-4xl font-extrabold text-green-700">Paddy Yield Predictor</h1>
+            <p class="text-lg text-gray-600 mt-2">Estimate crop yield based on field conditions and inputs.</p>
+            <div id="user-id-display" class="text-xs text-gray-500 mt-4">Initializing authentication...</div>
+        </header>
+
+        <!-- Prediction Input Form -->
+        <section class="card bg-white p-6 rounded-2xl shadow-lg">
+            <h2 class="text-2xl font-semibold mb-6 text-green-800 border-b pb-2">Input Field Data</h2>
+            <form id="predictionForm" class="grid grid-cols-1 gap-6">
+
+                <!-- Variety Selection -->
+                <div>
+                    <label for="variety" class="block text-sm font-medium text-gray-700 mb-1">Paddy Variety</label>
+                    <select id="variety" name="variety" required class="w-full p-3 border border-gray-300 rounded-lg focus:ring-green-500 text-gray-900">
+                        <option value="" disabled selected>Select a Variety</option>
+                        <!-- Options populated by JS -->
+                    </select>
+                </div>
+
+                <!-- Soil Type Selection -->
+                <div>
+                    <label for="soilType" class="block text-sm font-medium text-gray-700 mb-1">Soil Type</label>
+                    <select id="soilType" name="soilType" required class="w-full p-3 border border-gray-300 rounded-lg focus:ring-green-500 text-gray-900">
+                        <option value="" disabled selected>Select Soil Type</option>
+                        <!-- Options populated by JS -->
+                    </select>
+                </div>
+                
+                <!-- Seedrate Input -->
+                <div>
+                    <label for="seedrate" class="block text-sm font-medium text-gray-700 mb-1">Seedrate (Kg) <span class="text-xs text-gray-500">(e.g., 20 - 30)</span></label>
+                    <input type="number" id="seedrate" name="seedrate" required min="10" max="40" step="1" placeholder="e.g., 25" class="w-full p-3 border border-gray-300 rounded-lg text-gray-900" value="25">
+                </div>
+
+                <!-- DAP 20 Days Input -->
+                <div>
+                    <label for="dap" class="block text-sm font-medium text-gray-700 mb-1">DAP at 20 Days (Kg) <span class="text-xs text-gray-500">(e.g., 20 - 60)</span></label>
+                    <input type="number" id="dap" name="dap" required min="10" max="80" step="0.1" placeholder="e.g., 40" class="w-full p-3 border border-gray-300 rounded-lg text-gray-900" value="40">
+                </div>
+
+                <!-- Urea 40 Days Input -->
+                <div>
+                    <label for="urea" class="block text-sm font-medium text-gray-700 mb-1">Urea at 40 Days (Kg) <span class="text-xs text-gray-500">(e.g., 20 - 40)</span></label>
+                    <input type="number" id="urea" name="urea" required min="10" max="60" step="0.1" placeholder="e.g., 27.13" class="w-full p-3 border border-gray-300 rounded-lg text-gray-900" value="27.13">
+                </div>
+                
+                <!-- Potash 50 Days Input -->
+                <div>
+                    <label for="potassh" class="block text-sm font-medium text-gray-700 mb-1">Potash at 50 Days (Kg) <span class="text-xs text-gray-500">(e.g., 5 - 20)</span></label>
+                    <input type="number" id="potassh" name="potassh" required min="5" max="30" step="0.1" placeholder="e.g., 10.38" class="w-full p-3 border border-gray-300 rounded-lg text-gray-900" value="10.38">
+                </div>
+
+                <!-- Pest Control 60 Days Input -->
+                <div>
+                    <label for="pest" class="block text-sm font-medium text-gray-700 mb-1">Pest Control at 60 Days (ml) <span class="text-xs text-gray-500">(e.g., 400 - 800)</span></label>
+                    <input type="number" id="pest" name="pest" required min="300" max="1000" step="1" placeholder="e.g., 600" class="w-full p-3 border border-gray-300 rounded-lg text-gray-900" value="600">
+                </div>
+
+
+                <!-- Rain Input (ENVIRONMENTAL) -->
+                <div>
+                    <label for="rain" class="block text-sm font-medium text-gray-700 mb-1">30-Day Rainfall (mm) <span class="text-xs text-gray-500">(e.g., 10 - 30)</span></label>
+                    <input type="number" id="rain" name="rain" required min="10" max="100" step="0.1" placeholder="e.g., 19.6" class="w-full p-3 border border-gray-300 rounded-lg text-gray-900" value="19.6">
+                </div>
+
+                <!-- Min Temp Input (ENVIRONMENTAL) -->
+                <div>
+                    <label for="minTemp" class="block text-sm font-medium text-gray-700 mb-1">Min Temp D1-D30 (°C) <span class="text-xs text-gray-500">(e.g., 15 - 25)</span></label>
+                    <input type="number" id="minTemp" name="minTemp" required min="15" max="30" step="0.5" placeholder="e.g., 18.5" class="w-full p-3 border border-gray-300 rounded-lg text-gray-900" value="18.5">
+                </div>
+
+                <!-- Max Temp Input (ENVIRONMENTAL) -->
+                <div>
+                    <label for="maxTemp" class="block text-sm font-medium text-gray-700 mb-1">Max Temp D1-D30 (°C) <span class="text-xs text-gray-500">(e.g., 30 - 35)</span></label>
+                    <input type="number" id="maxTemp" name="maxTemp" required min="30" max="40" step="0.5" placeholder="e.g., 34" class="w-full p-3 border border-gray-300 rounded-lg text-gray-900" value="34">
+                </div>
+                
+                <!-- Relative Humidity Input (ENVIRONMENTAL) -->
+                <div>
+                    <label for="humidity" class="block text-sm font-medium text-gray-700 mb-1">Relative Humidity D1-D30 (%) <span class="text-xs text-gray-500">(e.g., 60 - 80)</span></label>
+                    <input type="number" id="humidity" name="humidity" required min="60" max="100" step="0.1" placeholder="e.g., 72" class="w-full p-3 border border-gray-300 rounded-lg text-gray-900" value="72">
+                </div>
+
+                
+                <button type="submit" class="w-full py-3 mt-4 text-white font-bold bg-green-600 hover:bg-green-700 rounded-lg transition duration-200">
+                    Calculate Predicted Yield
+                </button>
+            </form>
+        </section>
+
+        <!-- Prediction Output Display -->
+        <section class="card bg-green-50 p-6 rounded-2xl border-2 border-green-200">
+            <div class="text-center">
+                <p class="text-xl text-green-700 font-semibold mb-2">Estimated Yield:</p>
+                <div id="predictionOutput" class="text-5xl font-extrabold text-green-900">
+                    --
+                </div>
+                <p class="text-sm text-gray-500 mt-2">(Predicted yield per Hectare in Kilograms)</p>
+            </div>
+            <!-- Custom Message Box for Errors/Info -->
+            <div id="messageBox" class="mt-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded-lg hidden" role="alert"></div>
+        </section>
+
+    </div>
+
+<script>
+    window.initPredictionApp = function() {
+        console.log("Paddy Yield Prediction App initialized.");
+
+        // --- EMULATED DATA & MODEL PARAMETERS ---
+        // Data used only for populating the dropdowns
+        const data = [
+            { "Variety": "CO_43", "Soil Types": "clay" },
+            { "Variety": "ponmani", "Soil Types": "alluvial" },
+            { "Variety": "delux ponni", "Soil Types": "clay" },
+            { "Variety": "ADT-36", "Soil Types": "loamy" },
+            { "Variety": "ADT-36", "Soil Types": "sandy" },
+        ];
+
+        // Simulated Regression Model Weights and Base Line (Based on data trends)
+        const BASE_YIELD = 4000; // Adjusted base for broader range of inputs
+        const WEIGHTS = {
+            // Environmental Factors
+            RAIN_30D: 40,   // Every mm of rain adds 40 kg
+            MIN_TEMP: 100,  // Every degree of min temp adds 100 kg
+            MAX_TEMP: -50,  // Every degree of max temp REDUCES 50 kg (high heat stress)
+            HUMIDITY: 10,   // Every % of RH adds 10 kg
+            
+            // Management Factors
+            SEEDRATE: 50,   // Every kg of seedrate adds 50 kg
+            DAP_20D: 30,    // Every kg of DAP adds 30 kg 
+            UREA_40D: 70,   // Every kg of Urea adds 70 kg
+            POTASSH_50D: 60, // Every kg of Potash adds 60 kg
+            PEST_CONTROL: 0.5 // Every ml of pest control adds 0.5 kg (small effect)
+        };
+
+        const VARIETY_ADJUSTMENTS = {
+            "ADT-36": 1500,
+            "ponmani": 1200,
+            "delux ponni": 1000,
+            "CO_43": 500,
+        };
+
+        const SOIL_ADJUSTMENTS = {
+            "alluvial": 300,
+            "loamy": 200,
+            "clay": 100,
+            "sandy": -100,
+        };
+
+        // --- UTILITY FUNCTIONS ---
+
+        function showMessage(message, type = 'error') {
+            const box = document.getElementById('messageBox');
+            box.textContent = message;
+            box.className = `mt-4 p-3 border rounded-lg ${type === 'error' ? 'bg-red-100 border-red-400 text-red-700' : 'bg-green-100 border-green-400 text-green-700'}`;
+            box.classList.remove('hidden');
+        }
+
+        function clearMessage() {
+            document.getElementById('messageBox').classList.add('hidden');
+        }
+
+        function populateSelect(selectId, values) {
+            const selectElement = document.getElementById(selectId);
+            const uniqueValues = [...new Set(values)];
+            
+            // Remove existing options (except the default disabled one)
+            while (selectElement.options.length > 1) {
+                selectElement.remove(1);
+            }
+
+            uniqueValues.forEach(value => {
+                const option = document.createElement('option');
+                option.value = value;
+                option.textContent = value.charAt(0).toUpperCase() + value.slice(1); // Capitalize
+                selectElement.appendChild(option);
+            });
+        }
+        
+        // --- PREDICTION LOGIC ---
+
+        function predictYield(inputs) {
+            let predictedYield = BASE_YIELD;
+            let components = {};
+
+            // 1. Add environmental feature weights
+            predictedYield += inputs.rain * WEIGHTS.RAIN_30D;
+            components.Rain_Effect = inputs.rain * WEIGHTS.RAIN_30D;
+            
+            predictedYield += inputs.minTemp * WEIGHTS.MIN_TEMP;
+            components.MinTemp_Effect = inputs.minTemp * WEIGHTS.MIN_TEMP;
+
+            predictedYield += inputs.maxTemp * WEIGHTS.MAX_TEMP;
+            components.MaxTemp_Effect = inputs.maxTemp * WEIGHTS.MAX_TEMP;
+            
+            predictedYield += inputs.humidity * WEIGHTS.HUMIDITY;
+            components.Humidity_Effect = inputs.humidity * WEIGHTS.HUMIDITY;
+
+
+            // 2. Add management feature weights
+            predictedYield += inputs.seedrate * WEIGHTS.SEEDRATE;
+            components.Seedrate_Effect = inputs.seedrate * WEIGHTS.SEEDRATE;
+
+            predictedYield += inputs.dap * WEIGHTS.DAP_20D;
+            components.DAP_Effect = inputs.dap * WEIGHTS.DAP_20D;
+
+            predictedYield += inputs.urea * WEIGHTS.UREA_40D;
+            components.Urea_Effect = inputs.urea * WEIGHTS.UREA_40D;
+            
+            predictedYield += inputs.potassh * WEIGHTS.POTASSH_50D;
+            components.Potash_Effect = inputs.potassh * WEIGHTS.POTASSH_50D;
+            
+            predictedYield += inputs.pest * WEIGHTS.PEST_CONTROL;
+            components.Pest_Effect = inputs.pest * WEIGHTS.PEST_CONTROL;
+
+
+            // 3. Add categorical adjustments
+            const varietyAdj = VARIETY_ADJUSTMENTS[inputs.variety] || 0;
+            predictedYield += varietyAdj;
+            components.Variety_Adjustment = varietyAdj;
+
+            const soilAdj = SOIL_ADJUSTMENTS[inputs.soilType] || 0;
+            predictedYield += soilAdj;
+            components.Soil_Adjustment = soilAdj;
+            
+            // Final yield, rounded to nearest whole number
+            let finalYield = Math.round(predictedYield);
+            
+            // Apply a slight random variance (± 5% of base yield) to simulate real-world uncertainty
+            const variance = (Math.random() * 0.1 - 0.05) * BASE_YIELD;
+            finalYield = Math.round(finalYield + variance);
+
+            // Constraint Check (Yield must be realistic)
+            if (finalYield < 3500) finalYield = 3500;
+            if (finalYield > 8500) finalYield = 8500;
+
+            console.log("Prediction Components:", { Base: BASE_YIELD, ...components, Variance: Math.round(variance), Final: finalYield });
+            return finalYield;
+        }
+
+        // --- EVENT HANDLERS ---
+
+        function handleSubmit(event) {
+            event.preventDefault();
+            clearMessage();
+
+            const form = event.target;
+            const inputs = {
+                variety: form.variety.value,
+                soilType: form.soilType.value,
+                seedrate: parseFloat(form.seedrate.value),
+                dap: parseFloat(form.dap.value),
+                urea: parseFloat(form.urea.value),
+                potassh: parseFloat(form.potassh.value),
+                pest: parseFloat(form.pest.value),
+                rain: parseFloat(form.rain.value),
+                minTemp: parseFloat(form.minTemp.value),
+                maxTemp: parseFloat(form.maxTemp.value),
+                humidity: parseFloat(form.humidity.value),
+            };
+
+            // Basic validation check for all inputs
+            if (!inputs.variety || !inputs.soilType || 
+                isNaN(inputs.seedrate) || isNaN(inputs.dap) || isNaN(inputs.urea) ||
+                isNaN(inputs.potassh) || isNaN(inputs.pest) || 
+                isNaN(inputs.rain) || isNaN(inputs.minTemp) || 
+                isNaN(inputs.maxTemp) || isNaN(inputs.humidity)) {
+                showMessage("Please fill out all fields before calculating the yield.", 'error');
+                return;
+            }
+
+            const prediction = predictYield(inputs);
+            
+            const outputElement = document.getElementById('predictionOutput');
+            outputElement.textContent = prediction.toLocaleString();
+            
+            showMessage(`Prediction successful for ${inputs.variety} in ${inputs.soilType} soil.`, 'success');
+        }
+
+        // --- INITIAL SETUP ---
+        
+        // Populate dropdowns with unique values from the sample data
+        populateSelect('variety', data.map(d => d.Variety));
+        populateSelect('soilType', data.map(d => d['Soil Types']));
+        
+        // Attach form submission listener
+        document.getElementById('predictionForm').addEventListener('submit', handleSubmit);
+        
+        // Run initial prediction with default values
+        document.getElementById('predictionForm').dispatchEvent(new Event('submit', { cancelable: true }));
+    };
+
+    // If Firebase setup did not run or skipped, call initPredictionApp directly
+    if (!window.auth && typeof window.initPredictionApp === 'function') {
+        window.initPredictionApp();
+    }
+</script>
+
+</body>
+</html>
